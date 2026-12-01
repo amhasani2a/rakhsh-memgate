@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rakhsh-memgate"
+version = "0.1.0"
+description = "Sub-millisecond CPU memory admission gate for AI agents (English, Persian, Finglish), built on Rakhsh."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [{name = "A.M. Hasani"}]
+keywords = ["agents", "memory", "mcp", "nlp", "persian", "rakhsh", "guardrail", "cpu"]
+dependencies = [
+    "numpy>=1.24",
+    "rakhsh @ git+https://github.com/amhasani2a/rakhsh.git",
+]
+
+[project.scripts]
+memgate = "memgate.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["memgate*"]
+
+[tool.setuptools.package-data]
+memgate = ["weights/*/*.json", "weights/*/*.npz"]
