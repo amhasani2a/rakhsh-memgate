@@ -231,12 +231,115 @@ export class MemGate {
     return [idx, val];
   }
 
-  check(text, { role = "user", prevText = "", returnVec = false } = {}) {
+  _wordFeatures(text) {
+    const words = this._cleanWords(text);
+    if (!words.length) return [];
+    const perWord = new Map();
+    const push = (w, pair) => {
+      let arr = perWord.get(w);
+      if (!arr) { arr = []; perWord.set(w, arr); }
+      arr.push(pair);
+    };
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i];
+      if (this.featCfg.use_words) push(w, this._hash("w:" + w));
+      if (this.featCfg.use_bigrams && i + 1 < words.length) {
+        const [b, s] = this._hash("b:" + w + "_" + words[i + 1]);
+        push(w, [b, 0.5 * s]);
+        push(words[i + 1], [b, 0.5 * s]);
+      }
+      const padded = `<${w}>`;
+      for (const n of this.featCfg.char_ngrams) {
+        const lim = Math.max(1, padded.length - n + 1);
+        for (let j = 0; j < lim; j++) push(w, this._hash("c:" + padded.slice(j, j + n)));
+      }
+    }
+    return [...perWord.entries()];
+  }
+
+  _attributeWords(text, headName, targetIdx, cache, top = 5) {
+    const wf = this._wordFeatures(text);
+    if (!wf.length) return [];
+    const { xhat, invStd, s1, h1, s2, h2 } = cache;
+    const spec = this.heads.find((h) => h.name === headName);
+    const sl = this.slices[headName];
+    const H1 = this.h1, H2 = this.h2, OD = this.outDim;
+
+    const gZ = new Float32Array(OD);
+    if (spec.kind === "binary") {
+      gZ[sl.off] = targetIdx === 1 ? 1 : -1;
+    } else if (spec.kind === "ordinal") {
+      if (targetIdx === 0) gZ[sl.off] = 1;
+      else if (targetIdx === spec.labels.length - 1) {
+        for (let k = 0; k < sl.dim; k++) gZ[sl.off + k] = -1;
+      } else {
+        for (let k = 0; k < targetIdx; k++) gZ[sl.off + k] = -1;
+        gZ[sl.off + targetIdx] = 1;
+      }
+    } else {
+      const invL = -1 / spec.labels.length;
+      for (let k = 0; k < sl.dim; k++) gZ[sl.off + k] = invL;
+      gZ[sl.off + targetIdx] += 1;
+    }
+
+    const gZ2 = new Float32Array(H2);
+    for (let c = 0; c < H2; c++) {
+      let s = 0;
+      const base = c * OD;
+      for (let j = 0; j < OD; j++) s += this.wH[base + j] * gZ[j];
+      gZ2[c] = s * (s2[c] + h2[c] * (1 - s2[c]));
+    }
+
+    const dx = new Float32Array(H1);
+    let m1 = 0, m2 = 0;
+    for (let c = 0; c < H1; c++) {
+      let s = 0;
+      const base = c * H2;
+      for (let j = 0; j < H2; j++) s += this.w2[base + j] * gZ2[j];
+      const gLn = s * (s1[c] + h1[c] * (1 - s1[c]));
+      const d = gLn * this.lnG[c];
+      dx[c] = d;
+      m1 += d;
+      m2 += d * xhat[c];
+    }
+    m1 /= H1;
+    m2 /= H1;
+    const gZ1 = new Float32Array(H1);
+    for (let c = 0; c < H1; c++) gZ1[c] = invStd * (dx[c] - m1 - xhat[c] * m2);
+
+    const bucketScore = new Map();
+    for (const [, pairs] of wf) {
+      for (const [b] of pairs) {
+        if (bucketScore.has(b)) continue;
+        let sc = 0;
+        const base1 = b * H1, scale1 = this.w1S[b];
+        for (let c = 0; c < H1; c++) sc += this.w1Q[base1 + c] * scale1 * gZ1[c];
+        if (this.wwQ && this.wwS) {
+          const baseW = b * OD, scaleW = this.wwS[b];
+          for (let j = 0; j < OD; j++) sc += this.wwQ[baseW + j] * scaleW * gZ[j];
+        }
+        bucketScore.set(b, sc);
+      }
+    }
+
+    const scored = [];
+    for (const [word, pairs] of wf) {
+      let sc = 0;
+      for (const [b, w] of pairs) sc += w * bucketScore.get(b);
+      if (sc > 0.01) scored.push([word, sc]);
+    }
+    scored.sort((a, b) => b[1] - a[1]);
+    const topItems = scored.slice(0, top);
+    const total = topItems.reduce((a, x) => a + x[1], 0) || 1;
+    return topItems.map(([w, s]) => [w, Number((s / total).toFixed(4))]);
+  }
+
+  check(text, { role = "user", prevText = "", explain = false, returnVec = false } = {}) {
     const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
     if (!text || !String(text).trim()) {
       return {
         action: "discard", tier: "discard", kind: "none", op: "none",
-        poisonScore: 0, write: false, escalate: false, confidence: 1, ms: 0,
+        poisonScore: 0, write: false, escalate: false, confidence: 1, evidence: [], ms: 0,
       };
     }
 
@@ -244,7 +347,6 @@ export class MemGate {
     const H1 = this.h1;
     const H2 = this.h2;
 
-    // Sparse INT8 row gather + bias
     const z1 = new Float32Array(this.b1);
     for (let i = 0; i < idx.length; i++) {
       const row = idx[i];
@@ -253,7 +355,6 @@ export class MemGate {
       for (let c = 0; c < H1; c++) z1[c] += v * this.w1Q[base + c];
     }
 
-    // LayerNorm + SiLU
     let mean = 0;
     for (let c = 0; c < H1; c++) mean += z1[c];
     mean /= H1;
@@ -263,24 +364,31 @@ export class MemGate {
       varSum += d * d;
     }
     const invStd = 1 / Math.sqrt(varSum / H1 + 1e-5);
+    const xhat = new Float32Array(H1);
+    const s1 = new Float32Array(H1);
     const h1 = new Float32Array(H1);
     for (let c = 0; c < H1; c++) {
-      const x = ((z1[c] - mean) * invStd) * this.lnG[c] + this.lnB[c];
-      h1[c] = x * sigmoid(x);
+      const xh = (z1[c] - mean) * invStd;
+      xhat[c] = xh;
+      const x = xh * this.lnG[c] + this.lnB[c];
+      const sg = sigmoid(x);
+      s1[c] = sg;
+      h1[c] = x * sg;
     }
 
-    // Linear2 + SiLU
+    const s2 = new Float32Array(H2);
     const h2 = new Float32Array(H2);
     let h2Norm2 = 0;
     for (let j = 0; j < H2; j++) {
       let s = this.b2[j];
       for (let c = 0; c < H1; c++) s += h1[c] * this.w2[c * H2 + j];
-      const v = s * sigmoid(s);
+      const sg = sigmoid(s);
+      s2[j] = sg;
+      const v = s * sg;
       h2[j] = v;
       h2Norm2 += v * v;
     }
 
-    // Fused heads + optional wide linear skip
     const logits = new Float32Array(this.outDim);
     for (let j = 0; j < this.outDim; j++) {
       let s = this.bH[j];
@@ -297,11 +405,13 @@ export class MemGate {
     }
 
     const heads = {};
+    const argmaxIdx = {};
     for (const h of this.heads) {
       const sl = this.slices[h.name];
       const p = headProbs(logits, sl.off, sl.dim, h.kind, this.temps[h.name]);
       let j = 0;
       for (let i = 1; i < p.length; i++) if (p[i] > p[j]) j = i;
+      argmaxIdx[h.name] = j;
       const conf = p[j];
       const abstained = conf < h.abstain_below;
       let label = h.labels[j];
@@ -321,15 +431,19 @@ export class MemGate {
 
     const tr = heads.tier, kr = heads.kind, opr = heads.op, pr = heads.poison;
     const poisonP = pr.probs.poison || 0;
+    const isPoison = pr.label === "poison" || poisonP >= this.poisonThreshold;
+    const evidence = explain
+      ? this._attributeWords(String(text), isPoison ? "poison" : "tier", isPoison ? argmaxIdx.poison : argmaxIdx.tier, { xhat, invStd, s1, h1, s2, h2 })
+      : [];
     const ms = Number(((typeof performance !== "undefined" ? performance.now() : Date.now()) - t0).toFixed(3));
 
     let out;
-    if (pr.label === "poison" || poisonP >= this.poisonThreshold) {
+    if (isPoison) {
       out = {
         action: "block_poison", tier: "discard", kind: "none", op: "none",
         poisonScore: Number(poisonP.toFixed(4)), write: false, escalate: false,
         confidence: Number(poisonP.toFixed(4)),
-        tierProbs: tr.probs, kindProbs: kr.probs, opProbs: opr.probs, ms,
+        tierProbs: tr.probs, kindProbs: kr.probs, opProbs: opr.probs, evidence, ms,
       };
     } else {
       let tier = tr.label, kind = kr.label, op = opr.label, action;
@@ -353,7 +467,7 @@ export class MemGate {
         write: action !== "discard",
         escalate: Boolean(tr.abstained),
         confidence: tr.confidence,
-        tierProbs: tr.probs, kindProbs: kr.probs, opProbs: opr.probs, ms,
+        tierProbs: tr.probs, kindProbs: kr.probs, opProbs: opr.probs, evidence, ms,
       };
     }
 

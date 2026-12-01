@@ -1,6 +1,6 @@
 # rakhsh-memgate
 
-[فارسی](README.fa.md)
+[فارسی](README.fa.md) · [Live browser demo](https://jobinhasani.ir/rakhsh-memgate/)
 
 A small CPU memory admission gate for AI agents, built on [rakhsh](https://github.com/amhasani2a/rakhsh). Runs in Python (NumPy only) or plain JavaScript (Node, Cloudflare Workers, browsers, zero dependencies).
 

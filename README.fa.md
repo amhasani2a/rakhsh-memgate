@@ -2,7 +2,7 @@
 
 # rakhsh-memgate
 
-[English](README.md)
+[English](README.md) · [دموی زنده در مرورگر](https://jobinhasani.ir/rakhsh-memgate/)
 
 یک دروازهٔ ورودی حافظه برای ایجنت‌های هوش مصنوعی روی CPU، ساخته شده روی هستهٔ [رخش](https://github.com/amhasani2a/rakhsh). هم در پایتون (فقط NumPy) و هم در جاوااسکریپت خالص (Node، Cloudflare Workers و مرورگر بدون هیچ پکیج اضافه) اجرا می‌شود.
 
