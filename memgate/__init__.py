@@ -1,5 +1,4 @@
-"""rakhsh-memgate: sub-millisecond CPU memory admission gate for AI agents."""
-from .gate import KINDS, TIERS, MemGate
+from .gate import KINDS, OPS, ROLES, TIERS, MemGate
 
-__version__ = "0.1.0"
-__all__ = ["MemGate", "TIERS", "KINDS", "__version__"]
+__version__ = "0.2.0"
+__all__ = ["MemGate", "TIERS", "KINDS", "OPS", "ROLES", "__version__"]

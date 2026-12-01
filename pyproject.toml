@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rakhsh-memgate"
-version = "0.1.0"
+version = "0.2.0"
 description = "Sub-millisecond CPU memory admission gate for AI agents (English, Persian, Finglish), built on Rakhsh."
 readme = "README.md"
 license = {text = "MIT"}
@@ -23,4 +23,4 @@ memgate = "memgate.cli:main"
 include = ["memgate*"]
 
 [tool.setuptools.package-data]
-memgate = ["weights/*/*.json", "weights/*/*.npz"]
+memgate = ["weights/*.json", "weights/*.npz"]

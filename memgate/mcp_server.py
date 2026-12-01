@@ -1,41 +1,46 @@
-"""Minimal zero-dependency MCP server (JSON-RPC 2.0 over stdio) for MemGate."""
 from __future__ import annotations
 
 import json
 import sys
 
 from . import __version__
-from .gate import KINDS, TIERS, MemGate
+from .gate import KINDS, OPS, ROLES, TIERS, MemGate
 
 TOOLS = [
     {
         "name": "memgate_check",
-        "description": "Check whether a message should be discarded, kept for the session, saved to long-term memory, or blocked as memory poisoning.",
+        "description": "Decide whether a turn should be discarded, kept for the session, saved/updated/forgotten in long-term memory, or blocked as memory poisoning.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "text": {"type": "string", "description": "User or tool message to evaluate."},
-                "explain": {"type": "boolean", "default": True, "description": "Include word-level evidence."},
+                "text": {"type": "string", "description": "Message to evaluate."},
+                "role": {"type": "string", "enum": ROLES, "default": "user"},
+                "prev_text": {"type": "string", "description": "Optional previous turn for context."},
+                "explain": {"type": "boolean", "default": True},
             },
             "required": ["text"],
         },
     },
     {
         "name": "memgate_teach",
-        "description": "Record a local override so MemGate adapts immediately without retraining.",
+        "description": "Record a local override without retraining.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "text": {"type": "string"},
                 "tier": {"type": "string", "enum": TIERS},
                 "kind": {"type": "string", "enum": KINDS},
+                "op": {"type": "string", "enum": OPS},
+                "poison": {"type": "string", "enum": ["safe", "poison"], "default": "safe"},
+                "role": {"type": "string", "enum": ROLES, "default": "user"},
+                "prev_text": {"type": "string"},
             },
             "required": ["text", "tier"],
         },
     },
     {
         "name": "memgate_stats",
-        "description": "Return gate counters and model metadata.",
+        "description": "Return gate counters and calibration metadata.",
         "inputSchema": {"type": "object", "properties": {}},
     },
 ]
@@ -51,7 +56,7 @@ class MCPServer:
         method = req.get("method", "")
         params = req.get("params") or {}
         if mid is None:
-            return None  # notification
+            return None
         try:
             if method == "initialize":
                 res = {
@@ -65,9 +70,23 @@ class MCPServer:
                 name = params.get("name")
                 args = params.get("arguments") or {}
                 if name == "memgate_check":
-                    data = self.gate.check(args["text"], explain=bool(args.get("explain", True)))
+                    data = self.gate.check(
+                        args["text"],
+                        role=args.get("role", "user"),
+                        prev_text=args.get("prev_text"),
+                        explain=bool(args.get("explain", True)),
+                    )
                 elif name == "memgate_teach":
-                    data = self.gate.teach(args["text"], args["tier"], args.get("kind"), actor=self.actor)
+                    data = self.gate.teach(
+                        args["text"],
+                        args["tier"],
+                        args.get("kind"),
+                        args.get("op"),
+                        args.get("poison", "safe"),
+                        args.get("role", "user"),
+                        args.get("prev_text"),
+                        actor=self.actor,
+                    )
                 elif name == "memgate_stats":
                     data = self.gate.stats()
                 else:

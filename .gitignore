@@ -8,3 +8,4 @@ build/
 *.tmp
 *.bak
 .DS_Store
+data/hf_cache/
